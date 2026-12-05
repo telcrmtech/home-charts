@@ -379,7 +379,8 @@ function drawChart(data, opts) {
   // мягкая сетка: вертикальные линии каждые 6 ч
   const n = series.length;
   if (n > 1 && P.grid) {
-    for (let i = 0; i < n; i += 6) {
+    const gStep = Math.max(1, Math.round((n - 1) / 4));
+    for (let i = 0; i < n; i += gStep) {
       const x = x0 + (x1 - x0) * (i / (n - 1));
       const p = new Path();
       p.move(new Point(x, top));
@@ -444,7 +445,9 @@ function drawChart(data, opts) {
     const f = Font.mediumSystemFont(9);
     const lc = col(D.label);
     const y = plotBottom + 2;
-    const idxs = opts.timeTicks === 3 ? [0, Math.floor((n - 1) / 2), n - 1] : [0, 6, 12, 18, n - 1];
+    const tickN = opts.timeTicks === 3 ? 3 : 5;
+    const idxs = [];
+    for (let k = 0; k < tickN; k++) idxs.push(Math.round(k * (n - 1) / (tickN - 1)));
     for (const i of idxs) {
       const x = x0 + (x1 - x0) * (i / (n - 1));
       const t = hhmm(parseTime(series[i].t));
@@ -604,29 +607,33 @@ function layoutA(w, data, offline, family) {
     return;
   }
 
-  // medium: слева крупная цифра и изменение, справа столбик параметров, снизу график
+  // medium: слева крупная цифра и изменение, справа сетка 2×2, снизу график
   w.setPadding(11, 14, 8, 14);
   const head = w.addStack();
   txt(head, "ДОМ И КОТЁЛ", Font.semiboldSystemFont(11), C.muted);
   head.addSpacer();
   txt(head, statusLine(updated, offline), Font.systemFont(10), offline ? C.offline : C.muted);
-  w.addSpacer(1);
+  w.addSpacer(2);
   const main = w.addStack();
-  main.bottomAlignContent();
+  main.centerAlignContent();
   const leftCol = main.addStack();
   leftCol.layoutVertically();
   txt(leftCol, deg(cur.house), bigFont(36), C.text);
   txt(leftCol, (arrow + " " + deltaText(cur.house_delta_3h)).trim(), Font.systemFont(11), C.muted);
-  main.addSpacer();
-  metricColumn(main, "Улица", deg(cur.outdoor), C.text, 10, 15);
   main.addSpacer(12);
-  metricColumn(main, "Теплонос.", deg(cur.water, 0), C.water, 10, 15);
-  main.addSpacer(12);
-  metricColumn(main, "Установка", deg(cur.set, 0), C.set, 10, 15);
-  main.addSpacer(12);
-  metricColumn(main, "Влажность", pct(cur.humidity), C.humidity, 10, 15);
+  const grid = main.addStack();
+  grid.layoutVertically();
+  grid.spacing = 6;
+  const metricRow = (parent, a, b) => {
+    const row = parent.addStack();
+    row.spacing = 16;
+    metricColumn(row, a[0], a[1], a[2], 10, 16);
+    metricColumn(row, b[0], b[1], b[2], 10, 16);
+  };
+  metricRow(grid, ["Улица", deg(cur.outdoor), C.text], ["Теплонос.", deg(cur.water, 0), C.water]);
+  metricRow(grid, ["Установка", deg(cur.set, 0), C.set], ["Влажность", pct(cur.humidity), C.humidity]);
   w.addSpacer(4);
-  w.addImage(drawChart(data, { w: 310, h: 72, mode: "medium", showLegend: false, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
+  w.addImage(drawChart(data, { w: 310, h: 62, mode: "medium", showLegend: false, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
 }
 
 // ===================== Стиль B: минимальный светлый, тонкие линии =====================
