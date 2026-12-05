@@ -429,13 +429,11 @@ function xAtTime(tms, start, end, x0, x1) {
 function niceTicks(lo, hi, maxN) {
   const span = hi - lo;
   if (!(span > 0)) return [Math.round(((lo + hi) / 2) * 10) / 10];
-  const raw = span / Math.max(1, (maxN || 3) - 1);
   let step;
-  if (raw <= 0.5) step = 0.5;
-  else if (raw <= 1) step = 1;
-  else if (raw <= 2) step = 2;
-  else if (raw <= 2.5) step = 2.5;
-  else if (raw <= 5) step = 5;
+  if (span <= 2) step = 0.5;
+  else if (span <= 5) step = 1;
+  else if (span <= 10) step = 2;
+  else if (span <= 20) step = 5;
   else step = 10;
   const first = Math.ceil((lo + 1e-6) / step) * step;
   const ticks = [];
@@ -488,9 +486,9 @@ function drawDualAxes(data, opts) {
 
   const showTimes = !!opts.showTimes;
   const labelH = showTimes ? 13 : 0;
-  const padL = opts.scaleLabels ? 16 : 3;
-  const padR = opts.scaleLabels ? 16 : 4;
-  const top = 5;
+  const padL = opts.scaleLabels ? 20 : 3;
+  const padR = opts.scaleLabels ? 22 : 4;
+  const top = 6;
   const x0 = padL, x1 = opts.w - padR;
   const plotBottom = opts.h - labelH - 1;
   if (plotBottom - top < 8 || series.length < 2) return ctx.getImage();
@@ -557,8 +555,8 @@ function drawDualAxes(data, opts) {
         placed.push(y);
       }
     };
-    place(niceTicks(hLo, hHi, 4), yH, 0, padL - 2, col(D.house, 0.92), "right");
-    place(niceTicks(bLo, bHi, 4), yB, x1 + 2, padR - 2, col(D.water, 0.92), "left");
+    place(niceTicks(hLo, hHi, 4), yH, 0, padL - 3, col(D.house, 0.92), "right");
+    place(niceTicks(bLo, bHi, 4), yB, x1 + 3, padR - 3, col(D.water, 0.92), "left");
   }
 
   if (showTimes && tStart && tEnd) {
@@ -877,7 +875,7 @@ function layoutA(w, data, offline, family) {
       left.addSpacer(2);
       txt(left, dLine, Font.systemFont(12), deltaColor(d1));
     }
-    left.addSpacer(12);
+    left.addSpacer();
     addMetricGrid(left, [
       ["Улица", deg(cur.outdoor), C.text],
       ["Влажность", pct(cur.humidity), C.humidity],
