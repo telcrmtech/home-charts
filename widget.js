@@ -17,7 +17,7 @@ const PALETTES = {
     darkUI: true,
     bgTop: "#22304A", bgBottom: "#0A0F1A",
     text: "#F5F7FB", muted: "#93A1B5",
-    house: "#FF7A59", water: "#F5B942", set: "#6FA8FF", smooth: "#5FD08A", offline: "#FFB27A",
+    house: "#FF7A59", water: "#F5B942", set: "#6FA8FF", smooth: "#5FD08A", humidity: "#4EC8C5", offline: "#FFB27A",
     tile: "#FFFFFF", tileA: 0.07,
     chart: { house: "#FF7A59", water: "#F5B942", set: "#6FA8FF", grid: "#FFFFFF", gridA: 0.06,
              target: "#FFFFFF", targetA: 0.38, label: "#93A1B5", divider: "#FFFFFF", dividerA: 0.10 },
@@ -27,7 +27,7 @@ const PALETTES = {
     darkUI: false,
     bgTop: "#FFFFFF", bgBottom: "#F7F7F9",
     text: "#111111", muted: "#8A8A8E",
-    house: "#111111", water: "#C77D00", set: "#3A6FD8", smooth: "#2E9E5B", offline: "#C2410C",
+    house: "#111111", water: "#C77D00", set: "#3A6FD8", smooth: "#2E9E5B", humidity: "#1A9A8A", offline: "#C2410C",
     tile: "#000000", tileA: 0.0,
     chart: { house: "#111111", water: "#D08A1A", set: "#3A6FD8", grid: "#000000", gridA: 0.05,
              target: "#111111", targetA: 0.25, label: "#8A8A8E", divider: "#000000", dividerA: 0.08 },
@@ -37,7 +37,7 @@ const PALETTES = {
     darkUI: true,
     bgTop: "#141A24", bgBottom: "#0E1219",
     text: "#F2F4F8", muted: "#8C98AA",
-    house: "#FF6B57", water: "#FFC04D", set: "#5AA2FF", smooth: "#4ED08A", offline: "#FFB27A",
+    house: "#FF6B57", water: "#FFC04D", set: "#5AA2FF", smooth: "#4ED08A", humidity: "#4ED0C8", offline: "#FFB27A",
     tile: "#FFFFFF", tileA: 0.07,
     chart: { house: "#FF6B57", water: "#FFC04D", set: "#5AA2FF", grid: "#FFFFFF", gridA: 0.05,
              target: "#FFFFFF", targetA: 0.30, label: "#8C98AA", divider: "#FFFFFF", dividerA: 0.10 },
@@ -55,6 +55,7 @@ const C = {
   water: new Color(P.water),
   set: new Color(P.set),
   smooth: new Color(P.smooth),
+  humidity: new Color(P.humidity),
   offline: new Color(P.offline),
   tile: new Color(P.tile, P.tileA),
 };
@@ -96,6 +97,7 @@ function num(v, digits) {
   return s.replace(".", ",").replace("-", "−");
 }
 function deg(v, digits) { return num(v, digits) + "°"; }
+function pct(v, digits) { return num(v, digits === undefined ? 1 : digits) + " %"; }
 
 function parseTime(s) {
   const d = new Date(s);
@@ -596,7 +598,7 @@ function layoutA(w, data, offline, family) {
     tile(chips, "Улица", deg(cur.outdoor), C.text, { labelSize: 11, valueSize: 20 });
     tile(chips, "Теплонос.", deg(cur.water, 0), C.water, { labelSize: 11, valueSize: 20 });
     tile(chips, "Установка", deg(cur.set, 0), C.set, { labelSize: 11, valueSize: 20 });
-    if (cur.smooth_set !== null && cur.smooth_set !== undefined) tile(chips, "Плавная", deg(cur.smooth_set, 0), C.smooth, { labelSize: 11, valueSize: 20 });
+    tile(chips, "Влажность", pct(cur.humidity), C.humidity, { labelSize: 11, valueSize: 20 });
     w.addSpacer(8);
     w.addImage(drawChart(data, { w: 302, h: 160, mode: "large", showLegend: true, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
     return;
@@ -621,10 +623,8 @@ function layoutA(w, data, offline, family) {
   metricColumn(main, "Теплонос.", deg(cur.water, 0), C.water, 10, 15);
   main.addSpacer(12);
   metricColumn(main, "Установка", deg(cur.set, 0), C.set, 10, 15);
-  if (cur.smooth_set !== null && cur.smooth_set !== undefined) {
-    main.addSpacer(12);
-    metricColumn(main, "Плавная", deg(cur.smooth_set, 0), C.smooth, 10, 15);
-  }
+  main.addSpacer(12);
+  metricColumn(main, "Влажность", pct(cur.humidity), C.humidity, 10, 15);
   w.addSpacer(4);
   w.addImage(drawChart(data, { w: 310, h: 72, mode: "medium", showLegend: false, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
 }
@@ -674,8 +674,8 @@ function layoutB(w, data, offline, family) {
     w.addSpacer(8);
     const row = w.addStack();
     const cols = [["Улица", deg(cur.outdoor), C.text], ["Теплоноситель", deg(cur.water, 0), C.water],
-                  ["Установка", deg(cur.set, 0), C.set]];
-    if (cur.smooth_set !== null && cur.smooth_set !== undefined) cols.push(["Плавная", deg(cur.smooth_set, 0), C.smooth]);
+                  ["Установка", deg(cur.set, 0), C.set],
+                  ["Влажность", pct(cur.humidity), C.humidity]];
     cols.forEach((c, i) => {
       if (i) row.addSpacer();
       const s = row.addStack();
@@ -719,7 +719,6 @@ function layoutC(w, data, offline, family) {
   const cur = data.current || {};
   const updated = parseTime(data.updated);
   const arrow = trendArrow(cur.house_delta_3h);
-  const hasSmooth = cur.smooth_set !== null && cur.smooth_set !== undefined;
 
   if (family === "small") {
     w.setPadding(10, 10, 10, 10);
@@ -762,7 +761,7 @@ function layoutC(w, data, offline, family) {
     tile(row2, "Улица", deg(cur.outdoor), C.text, { labelSize: 11, valueSize: 22, radius: 14 });
     tile(row2, "Теплонос.", deg(cur.water, 0), C.water, { labelSize: 11, valueSize: 22, radius: 14 });
     tile(row2, "Установка", deg(cur.set, 0), C.set, { labelSize: 11, valueSize: 22, radius: 14 });
-    if (hasSmooth) tile(row2, "Плавная", deg(cur.smooth_set, 0), C.smooth, { labelSize: 11, valueSize: 22, radius: 14 });
+    tile(row2, "Влажность", pct(cur.humidity), C.humidity, { labelSize: 11, valueSize: 22, radius: 14 });
     w.addSpacer(8);
     w.addImage(drawChart(data, { w: 310, h: 150, mode: "large", showLegend: true, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
     return;
