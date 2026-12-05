@@ -470,7 +470,7 @@ function fillBand(ctx, x0, x1, y0, y1, color) {
   ctx.fillPath();
 }
 
-// Две оси на одной плоскости: слева дом + коридор 21,6–22,4; справа теплоноситель и установка.
+// Две оси на одной плоскости: слева дом + коридор действующей цели (ступенька день/ночь); справа теплоноситель и установка.
 function drawDualAxes(data, opts) {
   const ctx = new DrawContext();
   ctx.size = new Size(opts.w, opts.h);
@@ -482,7 +482,9 @@ function drawDualAxes(data, opts) {
   const water = series.map((s) => s.water);
   const setp = series.map((s) => s.set);
   const target = data.target_house === undefined ? 22 : data.target_house;
-  const corrLo = 21.6, corrHi = 22.4;
+  // Коридор — ступенькой по действующей цели (день 21,5 / ночь 22,5, ±0,4); запасной вариант 21,6–22,4.
+  const loS = series.map((s) => (s.lo === undefined || s.lo === null ? 21.6 : s.lo));
+  const hiS = series.map((s) => (s.hi === undefined || s.hi === null ? 22.4 : s.hi));
 
   const showTimes = !!opts.showTimes;
   const labelH = showTimes ? 13 : 0;
@@ -498,7 +500,7 @@ function drawDualAxes(data, opts) {
   const start = tStart ? tStart.getTime() : 0;
   const end = tEnd ? tEnd.getTime() : 1;
 
-  const [hLo, hHi] = range(house.concat([target, corrLo, corrHi]), 0.14, 1.6);
+  const [hLo, hHi] = range(house.concat([target], loS, hiS), 0.14, 1.6);
   const [bLo, bHi] = range(water.concat(setp), 0.12, 8);
   const yH = (v) => plotBottom - (plotBottom - top) * ((v - hLo) / (hHi - hLo));
   const yB = (v) => plotBottom - (plotBottom - top) * ((v - bLo) / (bHi - bLo));
@@ -513,15 +515,26 @@ function drawDualAxes(data, opts) {
     }
   }
 
-  const cTop = Math.max(top, Math.min(plotBottom, yH(corrHi)));
-  const cBot = Math.max(top, Math.min(plotBottom, yH(corrLo)));
-  if (cBot > cTop) {
-    fillBand(ctx, x0, x1, cTop, cBot, col(D.house, dark ? 0.16 : 0.10));
-    dashedH(ctx, x0, x1, cTop, col(D.house, 0.28), 0.8, 3, 3);
-    dashedH(ctx, x0, x1, cBot, col(D.house, 0.28), 0.8, 3, 3);
-  }
-  if (target >= hLo && target <= hHi) {
-    dashedH(ctx, x0, x1, yH(target), col(D.target, D.targetA), 1, 4, 3);
+  // Сегменты с одинаковым коридором: полоса + пунктир границ + линия цели посередине.
+  let segStart = 0;
+  for (let i = 1; i <= series.length; i++) {
+    const endOfSeg = i === series.length || loS[i] !== loS[segStart] || hiS[i] !== hiS[segStart];
+    if (!endOfSeg) continue;
+    const tA = parseTime(series[segStart].t);
+    const tB = i < series.length ? parseTime(series[i].t) : tEnd;
+    const sx0 = tA ? Math.max(x0, xAtTime(tA.getTime(), start, end, x0, x1)) : x0;
+    const sx1 = tB ? Math.min(x1, xAtTime(tB.getTime(), start, end, x0, x1)) : x1;
+    const lo = loS[segStart], hi = hiS[segStart];
+    const cTop = Math.max(top, Math.min(plotBottom, yH(hi)));
+    const cBot = Math.max(top, Math.min(plotBottom, yH(lo)));
+    if (cBot > cTop && sx1 > sx0) {
+      fillBand(ctx, sx0, sx1, cTop, cBot, col(D.house, dark ? 0.16 : 0.10));
+      dashedH(ctx, sx0, sx1, cTop, col(D.house, 0.28), 0.8, 3, 3);
+      dashedH(ctx, sx0, sx1, cBot, col(D.house, 0.28), 0.8, 3, 3);
+      const mid = (lo + hi) / 2;
+      if (mid >= hLo && mid <= hHi) dashedH(ctx, sx0, sx1, yH(mid), col(D.target, D.targetA), 1, 4, 3);
+    }
+    segStart = i;
   }
 
   const wPts = toXY(water, x0, x1, top, plotBottom, bLo, bHi);
