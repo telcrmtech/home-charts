@@ -18,6 +18,7 @@ const PALETTES = {
     bgTop: "#22304A", bgBottom: "#0A0F1A",
     text: "#F5F7FB", muted: "#93A1B5",
     house: "#FF7A59", water: "#F5B942", set: "#6FA8FF", smooth: "#5FD08A", humidity: "#4EC8C5", offline: "#FFB27A",
+    up: "#5FD08A", down: "#FF6B6B",
     tile: "#FFFFFF", tileA: 0.07,
     chart: { house: "#FF7A59", water: "#F5B942", set: "#6FA8FF", grid: "#FFFFFF", gridA: 0.06,
              target: "#FFFFFF", targetA: 0.38, label: "#93A1B5", divider: "#FFFFFF", dividerA: 0.10 },
@@ -28,6 +29,7 @@ const PALETTES = {
     bgTop: "#FFFFFF", bgBottom: "#F7F7F9",
     text: "#111111", muted: "#8A8A8E",
     house: "#111111", water: "#C77D00", set: "#3A6FD8", smooth: "#2E9E5B", humidity: "#1A9A8A", offline: "#C2410C",
+    up: "#2E9E5B", down: "#D94841",
     tile: "#000000", tileA: 0.0,
     chart: { house: "#111111", water: "#D08A1A", set: "#3A6FD8", grid: "#000000", gridA: 0.05,
              target: "#111111", targetA: 0.25, label: "#8A8A8E", divider: "#000000", dividerA: 0.08 },
@@ -38,6 +40,7 @@ const PALETTES = {
     bgTop: "#141A24", bgBottom: "#0E1219",
     text: "#F2F4F8", muted: "#8C98AA",
     house: "#FF6B57", water: "#FFC04D", set: "#5AA2FF", smooth: "#4ED08A", humidity: "#4ED0C8", offline: "#FFB27A",
+    up: "#4ED08A", down: "#FF6B6B",
     tile: "#FFFFFF", tileA: 0.07,
     chart: { house: "#FF6B57", water: "#FFC04D", set: "#5AA2FF", grid: "#FFFFFF", gridA: 0.05,
              target: "#FFFFFF", targetA: 0.30, label: "#8C98AA", divider: "#FFFFFF", dividerA: 0.10 },
@@ -57,6 +60,8 @@ const C = {
   smooth: new Color(P.smooth),
   humidity: new Color(P.humidity),
   offline: new Color(P.offline),
+  up: new Color(P.up),
+  down: new Color(P.down),
   tile: new Color(P.tile, P.tileA),
 };
 const D = P.chart;
@@ -124,10 +129,67 @@ function trendArrow(delta) {
   if (delta <= -0.15) return "↘";
   return "→";
 }
-function deltaText(delta) {
+function deltaText(delta, hours) {
   if (delta === null || delta === undefined || isNaN(delta)) return "";
+  const hrs = hours === undefined ? 3 : hours;
   const sign = delta > 0 ? "+" : "";
-  return sign + num(delta, 1) + "° за 3 ч";
+  return sign + num(delta, 1) + "° за " + hrs + " ч";
+}
+
+function seriesHouseDelta(data, hours) {
+  const series = data.series || [];
+  const houseNow = (data.current || {}).house;
+  if (houseNow === null || houseNow === undefined || isNaN(houseNow) || series.length < 2) return null;
+  const end = parseTime(data.updated) || parseTime(series[series.length - 1].t);
+  if (!end) return null;
+  const target = end.getTime() - hours * 3600 * 1000;
+  const first = parseTime(series[0].t);
+  if (!first || first.getTime() > target + 15 * 60 * 1000) return null;
+  let prev = null;
+  for (let i = 0; i < series.length; i++) {
+    const ti = parseTime(series[i].t);
+    const vi = series[i].house;
+    if (!ti || vi === null || vi === undefined || isNaN(vi)) continue;
+    if (ti.getTime() === target) { prev = vi; break; }
+    if (ti.getTime() > target) {
+      if (i === 0) { prev = vi; break; }
+      const t0 = parseTime(series[i - 1].t);
+      const v0 = series[i - 1].house;
+      if (!t0 || v0 === null || v0 === undefined || isNaN(v0)) { prev = vi; break; }
+      const span = ti.getTime() - t0.getTime();
+      const a = span <= 0 ? 1 : (target - t0.getTime()) / span;
+      prev = v0 + a * (vi - v0);
+      break;
+    }
+    prev = vi;
+  }
+  if (prev === null) return null;
+  return Math.round((houseNow - prev) * 10) / 10;
+}
+
+function houseDelta(data, hours) {
+  const cur = data.current || {};
+  const key = hours === 1 ? "house_delta_1h" : "house_delta_3h";
+  const v = cur[key];
+  if (v !== null && v !== undefined && !isNaN(v)) return v;
+  return seriesHouseDelta(data, hours);
+}
+
+function deltaColor(delta) {
+  if (delta === null || delta === undefined || isNaN(delta)) return C.muted;
+  if (delta > 0.049) return C.up;
+  if (delta < -0.049) return C.down;
+  return C.muted;
+}
+
+function deltaLine(delta, hours) {
+  if (delta === null || delta === undefined || isNaN(delta)) return "";
+  const hrs = hours === undefined ? 1 : hours;
+  let arrow = "→";
+  if (delta > 0.049) arrow = "▲";
+  else if (delta < -0.049) arrow = "▼";
+  const sign = delta > 0 ? "+" : "";
+  return arrow + " " + sign + num(delta, 1) + "° за " + hrs + " ч";
 }
 
 // ---------- график (DrawContext) ----------
@@ -334,6 +396,195 @@ function dot(ctx, p, r, color) {
   ctx.fillEllipse(new Rect(p.x - r, p.y - r, 2 * r, 2 * r));
 }
 
+
+const MSK_OFFSET_MS = 3 * 3600 * 1000;
+
+function wholeHourTicks(series, stepHours) {
+  const times = [];
+  for (let i = 0; i < series.length; i++) {
+    const d = parseTime(series[i].t);
+    if (d) times.push(d.getTime());
+  }
+  if (times.length < 2) return [];
+  const start = times[0], end = times[times.length - 1];
+  let tick = Math.ceil(start / 3600000) * 3600000;
+  while (tick <= end && (new Date(tick + MSK_OFFSET_MS).getUTCHours() % stepHours) !== 0) {
+    tick += 3600000;
+  }
+  const out = [];
+  while (tick <= end + 500) {
+    if (tick >= start - 500) {
+      out.push({ t: tick, h: new Date(tick + MSK_OFFSET_MS).getUTCHours() });
+    }
+    tick += stepHours * 3600000;
+  }
+  return out;
+}
+
+function xAtTime(tms, start, end, x0, x1) {
+  if (end <= start) return (x0 + x1) / 2;
+  return x0 + (x1 - x0) * ((tms - start) / (end - start));
+}
+
+function niceTicks(lo, hi, maxN) {
+  const span = hi - lo;
+  if (!(span > 0)) return [Math.round(((lo + hi) / 2) * 10) / 10];
+  const raw = span / Math.max(1, (maxN || 3) - 1);
+  let step;
+  if (raw <= 0.5) step = 0.5;
+  else if (raw <= 1) step = 1;
+  else if (raw <= 2) step = 2;
+  else if (raw <= 2.5) step = 2.5;
+  else if (raw <= 5) step = 5;
+  else step = 10;
+  const first = Math.ceil((lo + 1e-6) / step) * step;
+  const ticks = [];
+  for (let v = first; v <= hi - 1e-6; v += step) ticks.push(Math.round(v * 10) / 10);
+  return ticks.length ? ticks : [Math.round(((lo + hi) / 2) * 10) / 10];
+}
+
+function axisNum(v) {
+  const digits = Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1;
+  return num(v, digits);
+}
+
+function strokeV(ctx, x, y0, y1, color, width) {
+  const p = new Path();
+  p.move(new Point(x, y0));
+  p.addLine(new Point(x, y1));
+  ctx.addPath(p);
+  ctx.setStrokeColor(color);
+  ctx.setLineWidth(width);
+  ctx.strokePath();
+}
+
+function fillBand(ctx, x0, x1, y0, y1, color) {
+  const top = Math.min(y0, y1), bot = Math.max(y0, y1);
+  if (bot - top < 0.5) return;
+  const p = new Path();
+  p.move(new Point(x0, top));
+  p.addLine(new Point(x1, top));
+  p.addLine(new Point(x1, bot));
+  p.addLine(new Point(x0, bot));
+  p.closeSubpath();
+  ctx.addPath(p);
+  ctx.setFillColor(color);
+  ctx.fillPath();
+}
+
+// Две оси на одной плоскости: слева дом + коридор 21,6–22,4; справа теплоноситель и установка.
+function drawDualAxes(data, opts) {
+  const ctx = new DrawContext();
+  ctx.size = new Size(opts.w, opts.h);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
+
+  const series = data.series || [];
+  const house = series.map((s) => s.house);
+  const water = series.map((s) => s.water);
+  const setp = series.map((s) => s.set);
+  const target = data.target_house === undefined ? 22 : data.target_house;
+  const corrLo = 21.6, corrHi = 22.4;
+
+  const showTimes = !!opts.showTimes;
+  const labelH = showTimes ? 13 : 0;
+  const padL = opts.scaleLabels ? 16 : 3;
+  const padR = opts.scaleLabels ? 16 : 4;
+  const top = 5;
+  const x0 = padL, x1 = opts.w - padR;
+  const plotBottom = opts.h - labelH - 1;
+  if (plotBottom - top < 8 || series.length < 2) return ctx.getImage();
+
+  const tStart = parseTime(series[0].t);
+  const tEnd = parseTime(series[series.length - 1].t);
+  const start = tStart ? tStart.getTime() : 0;
+  const end = tEnd ? tEnd.getTime() : 1;
+
+  const [hLo, hHi] = range(house.concat([target, corrLo, corrHi]), 0.14, 1.6);
+  const [bLo, bHi] = range(water.concat(setp), 0.12, 8);
+  const yH = (v) => plotBottom - (plotBottom - top) * ((v - hLo) / (hHi - hLo));
+  const yB = (v) => plotBottom - (plotBottom - top) * ((v - bLo) / (bHi - bLo));
+
+  const stepHours = opts.hourStep || 6;
+  const ticks = wholeHourTicks(series, stepHours);
+
+  if (P.grid) {
+    for (const tk of ticks) {
+      const x = xAtTime(tk.t, start, end, x0, x1);
+      if (x >= x0 && x <= x1) strokeV(ctx, x, top, plotBottom, col(D.grid, D.gridA), 1);
+    }
+  }
+
+  const cTop = Math.max(top, Math.min(plotBottom, yH(corrHi)));
+  const cBot = Math.max(top, Math.min(plotBottom, yH(corrLo)));
+  if (cBot > cTop) {
+    fillBand(ctx, x0, x1, cTop, cBot, col(D.house, dark ? 0.16 : 0.10));
+    dashedH(ctx, x0, x1, cTop, col(D.house, 0.28), 0.8, 3, 3);
+    dashedH(ctx, x0, x1, cBot, col(D.house, 0.28), 0.8, 3, 3);
+  }
+  if (target >= hLo && target <= hHi) {
+    dashedH(ctx, x0, x1, yH(target), col(D.target, D.targetA), 1, 4, 3);
+  }
+
+  const wPts = toXY(water, x0, x1, top, plotBottom, bLo, bHi);
+  const sPts = toXY(setp, x0, x1, top, plotBottom, bLo, bHi);
+  const stepPts = [];
+  for (let i = 0; i < sPts.length; i++) {
+    if (!sPts[i]) continue;
+    if (stepPts.length) stepPts.push(new Point(sPts[i].x, stepPts[stepPts.length - 1].y));
+    stepPts.push(sPts[i]);
+  }
+  dashedPoly(ctx, stepPts, col(D.set, 0.95), 1.6, 5, 3);
+  strokeSmooth(ctx, wPts, col(D.water), P.waterWidth);
+  const wLast = wPts.filter((p) => p).pop();
+  if (wLast) dot(ctx, wLast, 2.3, col(D.water));
+
+  const hPts = toXY(house, x0, x1, top, plotBottom, hLo, hHi);
+  strokeSmooth(ctx, hPts, col(D.house), P.houseWidth);
+  const hLast = hPts.filter((p) => p).pop();
+  if (hLast) { dot(ctx, hLast, 4.0, col(D.house, 0.25)); dot(ctx, hLast, 2.4, col(D.house)); }
+
+  if (opts.scaleLabels) {
+    const f = Font.mediumSystemFont(8);
+    const minSep = 11;
+    const place = (vals, yOf, x, w, color, align) => {
+      const placed = [];
+      for (const v of vals) {
+        const y = yOf(v) - 5;
+        if (y < top - 6 || y > plotBottom - 10) continue;
+        if (placed.some((py) => Math.abs(py - y) < minSep)) continue;
+        text(ctx, axisNum(v) + "°", x, y, w, 11, f, color, align);
+        placed.push(y);
+      }
+    };
+    place(niceTicks(hLo, hHi, 4), yH, 0, padL - 2, col(D.house, 0.92), "right");
+    place(niceTicks(bLo, bHi, 4), yB, x1 + 2, padR - 2, col(D.water, 0.92), "left");
+  }
+
+  if (showTimes && tStart && tEnd) {
+    const f = Font.mediumSystemFont(8);
+    const lc = col(D.label);
+    const tickH = 4;
+    const labelW = 16;
+    const placedX = [];
+    for (const tk of ticks) {
+      const x = xAtTime(tk.t, start, end, x0, x1);
+      if (x < x0 - 0.5 || x > x1 + 0.5) continue;
+      strokeV(ctx, x, plotBottom, plotBottom + tickH, lc, 1);
+      // Подпись — только час без ведущего нуля и без :00 (4, 10, 16, 22).
+      let lx = x - labelW / 2;
+      if (lx < 0) lx = 0;
+      if (lx + labelW > opts.w) lx = opts.w - labelW;
+      const cx = lx + labelW / 2;
+      if (placedX.some((px) => Math.abs(px - cx) < 13)) continue;
+      text(ctx, String(tk.h), lx, plotBottom + 3, labelW, 10, f, lc, "center");
+      placedX.push(cx);
+    }
+  }
+
+  return ctx.getImage();
+}
+
 // opts: { w, h, mode: "spark" | "medium" | "large", showLegend, showTimes }
 function drawChart(data, opts) {
   const ctx = new DrawContext();
@@ -366,6 +617,8 @@ function drawChart(data, opts) {
     if (last) { dot(ctx, last, 3.6, col(D.house, 0.28)); dot(ctx, last, 2.2, col(D.house)); }
     return ctx.getImage();
   }
+
+  if (opts.mode === "dual") return drawDualAxes(data, opts);
 
   // Две зоны: дом сверху (~60%), котёл снизу (~34%).
   const plotBottom = opts.h - labelH - legendH - 2;
@@ -557,6 +810,31 @@ function metricColumn(parent, label, value, color, labelSize, valueSize) {
   txt(m, value, STYLE === "B" ? Font.mediumSystemFont(valueSize) : Font.semiboldRoundedSystemFont(valueSize), color, "right");
 }
 
+
+function addMetricGrid(parent, items, opts) {
+  opts = opts || {};
+  const col = parent.addStack();
+  col.layoutVertically();
+  col.spacing = opts.rowGap || 6;
+  for (let r = 0; r < 2; r++) {
+    const row = col.addStack();
+    row.spacing = opts.colGap || 8;
+    for (let c = 0; c < 2; c++) {
+      const it = items[r * 2 + c];
+      const cell = row.addStack();
+      cell.layoutVertically();
+      if (opts.tile) {
+        cell.backgroundColor = C.tile;
+        cell.cornerRadius = 10;
+        cell.setPadding(6, 7, 6, 7);
+      }
+      txt(cell, it[0], Font.systemFont(opts.labelSize || 9), C.muted);
+      txt(cell, it[1], Font.semiboldRoundedSystemFont(opts.valueSize || 14), it[2]);
+    }
+  }
+  return col;
+}
+
 // ===================== Стиль A: тёмный градиент, крупная цифра =====================
 function layoutA(w, data, offline, family) {
   const cur = data.current || {};
@@ -582,58 +860,69 @@ function layoutA(w, data, offline, family) {
   }
 
   if (family === "large") {
-    w.setPadding(16, 18, 12, 18);
-    const head = w.addStack();
-    txt(head, "ДОМ И КОТЁЛ", Font.semiboldSystemFont(12), C.muted);
-    head.addSpacer();
-    txt(head, statusLine(updated, offline), Font.systemFont(11), offline ? C.offline : C.muted);
-    w.addSpacer(6);
-    const main = w.addStack();
-    main.bottomAlignContent();
-    txt(main, deg(cur.house), bigFont(58), C.text);
-    main.addSpacer(8);
-    txt(main, arrow, Font.semiboldSystemFont(28), C.house);
-    main.addSpacer(8);
-    txt(main, deltaText(cur.house_delta_3h), Font.mediumSystemFont(14), C.muted);
-    w.addSpacer(10);
-    const chips = w.addStack();
-    chips.spacing = 8;
-    tile(chips, "Улица", deg(cur.outdoor), C.text, { labelSize: 11, valueSize: 20 });
-    tile(chips, "Теплонос.", deg(cur.water, 0), C.water, { labelSize: 11, valueSize: 20 });
-    tile(chips, "Установка", deg(cur.set, 0), C.set, { labelSize: 11, valueSize: 20 });
-    tile(chips, "Влажность", pct(cur.humidity), C.humidity, { labelSize: 11, valueSize: 20 });
-    w.addSpacer(8);
-    w.addImage(drawChart(data, { w: 302, h: 160, mode: "large", showLegend: true, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
+    w.setPadding(14, 14, 12, 14);
+    const CW = 154, CH = 328, LW = 148;
+    const d1 = houseDelta(data, 1);
+    const dLine = deltaLine(d1, 1);
+    const row = w.addStack();
+    row.topAlignContent();
+    const left = row.addStack();
+    left.layoutVertically();
+    left.size = new Size(LW, CH);
+    const head = left.addStack();
+    txt(head, "ДОМ И КОТЁЛ", Font.semiboldSystemFont(11), C.muted);
+    left.addSpacer(6);
+    txt(left, deg(cur.house), bigFont(52), C.text);
+    if (dLine) {
+      left.addSpacer(2);
+      txt(left, dLine, Font.systemFont(12), deltaColor(d1));
+    }
+    left.addSpacer(12);
+    addMetricGrid(left, [
+      ["Улица", deg(cur.outdoor), C.text],
+      ["Влажность", pct(cur.humidity), C.humidity],
+      ["Теплонос.", deg(cur.water, 0), C.water],
+      ["Установка", deg(cur.set, 0), C.set],
+    ], { labelSize: 10, valueSize: 18, rowGap: 10, colGap: 10 });
+    left.addSpacer();
+    const stL = txt(left, statusLine(updated, offline), Font.systemFont(10), offline ? C.offline : C.muted);
+    stL.lineLimit = 1;
+    row.addSpacer(8);
+    const imgL = row.addImage(drawChart(data, { w: CW, h: CH, mode: "dual", showTimes: true, hourStep: 3, scaleLabels: true }));
+    imgL.imageSize = new Size(CW, CH);
+    imgL.resizable = false;
     return;
   }
 
-  // medium: слева крупная цифра и изменение, справа сетка 2×2, снизу график
-  w.setPadding(11, 14, 8, 14);
-  const head = w.addStack();
-  txt(head, "ДОМ И КОТЁЛ", Font.semiboldSystemFont(11), C.muted);
-  head.addSpacer();
-  txt(head, statusLine(updated, offline), Font.systemFont(10), offline ? C.offline : C.muted);
-  w.addSpacer(2);
-  const main = w.addStack();
-  main.centerAlignContent();
-  const leftCol = main.addStack();
-  leftCol.layoutVertically();
-  txt(leftCol, deg(cur.house), bigFont(36), C.text);
-  txt(leftCol, (arrow + " " + deltaText(cur.house_delta_3h)).trim(), Font.systemFont(11), C.muted);
-  main.addSpacer(12);
-  const grid = main.addStack();
-  grid.layoutVertically();
-  grid.spacing = 6;
-  const metricRow = (parent, a, b) => {
-    const row = parent.addStack();
-    row.spacing = 16;
-    metricColumn(row, a[0], a[1], a[2], 10, 16);
-    metricColumn(row, b[0], b[1], b[2], 10, 16);
-  };
-  metricRow(grid, ["Улица", deg(cur.outdoor), C.text], ["Теплонос.", deg(cur.water, 0), C.water]);
-  metricRow(grid, ["Установка", deg(cur.set, 0), C.set], ["Влажность", pct(cur.humidity), C.humidity]);
-  w.addSpacer(4);
-  w.addImage(drawChart(data, { w: 310, h: 62, mode: "medium", showLegend: false, showTimes: true, timeTicks: 5, scaleLabels: true })).applyFittingContentMode();
+  // medium: слева температура, дельта и сетка 2×2; справа график на всю высоту
+  w.setPadding(10, 12, 10, 10);
+  const CW = 178, CH = 138, LW = 132;
+  const d1m = houseDelta(data, 1);
+  const dLineM = deltaLine(d1m, 1);
+  const row = w.addStack();
+  row.topAlignContent();
+  const left = row.addStack();
+  left.layoutVertically();
+  left.size = new Size(LW, CH);
+  txt(left, deg(cur.house), bigFont(36), C.text);
+  if (dLineM) {
+    left.addSpacer(1);
+    txt(left, dLineM, Font.systemFont(10), deltaColor(d1m));
+  }
+  left.addSpacer(8);
+  addMetricGrid(left, [
+    ["Улица", deg(cur.outdoor), C.text],
+    ["Влажность", pct(cur.humidity), C.humidity],
+    ["Теплонос.", deg(cur.water, 0), C.water],
+    ["Установка", deg(cur.set, 0), C.set],
+  ], { labelSize: 9, valueSize: 14, rowGap: 6, colGap: 8 });
+  left.addSpacer();
+  const st = txt(left, statusLine(updated, offline), Font.systemFont(9), offline ? C.offline : C.muted);
+  st.lineLimit = 1;
+  row.addSpacer(6);
+  const img = row.addImage(drawChart(data, { w: CW, h: CH, mode: "dual", showTimes: true, hourStep: 6, scaleLabels: true }));
+  img.imageSize = new Size(CW, CH);
+  img.resizable = false;
 }
 
 // ===================== Стиль B: минимальный светлый, тонкие линии =====================
