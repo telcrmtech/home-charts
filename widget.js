@@ -481,10 +481,10 @@ function drawDualAxes(data, opts) {
   const house = series.map((s) => s.house);
   const water = series.map((s) => s.water);
   const setp = series.map((s) => s.set);
-  const target = data.target_house === undefined ? 22 : data.target_house;
-  // Коридор — ступенькой по действующей цели (день 21,5 / ночь 22,5, ±0,4); запасной вариант 21,6–22,4.
-  const loS = series.map((s) => (s.lo === undefined || s.lo === null ? 21.6 : s.lo));
-  const hiS = series.map((s) => (s.hi === undefined || s.hi === null ? 22.4 : s.hi));
+  const target = data.target_house === undefined ? 23 : data.target_house;
+  // Коридор — ступенькой по действующей цели (с 14.12.2026 21:50: день 22,5 / ночь 23,5, ±0,4; раньше 21,5 / 22,5); запасной вариант 22,6–23,4.
+  const loS = series.map((s) => (s.lo === undefined || s.lo === null ? 22.6 : s.lo));
+  const hiS = series.map((s) => (s.hi === undefined || s.hi === null ? 23.4 : s.hi));
 
   const showTimes = !!opts.showTimes;
   const labelH = showTimes ? 13 : 0;
@@ -607,7 +607,7 @@ function drawChart(data, opts) {
   const house = series.map((s) => s.house);
   const water = series.map((s) => s.water);
   const setp = series.map((s) => s.set);
-  const target = data.target_house === undefined ? 22 : data.target_house;
+  const target = data.target_house === undefined ? 23 : data.target_house;
 
   const labelH = opts.showTimes ? 14 : 0;
   const legendH = opts.showLegend ? 16 : 0;
